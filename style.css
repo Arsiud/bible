@@ -51,6 +51,16 @@
 :root[data-photo][data-theme="dark"] { --tint: rgb(0 0 0 / .4); }
 :root[data-photo] body { background: transparent; }
 :root[data-photo] .chapter { text-shadow: 0 0 12px var(--bg), 0 0 2px var(--bg); }
+/* Kids' Bible: the whole picture (blurred copy around it), fading from one to the next. */
+.kid-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity .8s ease; }
+.kid-layer::before, .kid-layer::after { content: ""; position: absolute; inset: 0; }
+.kid-layer::before { inset: -40px; background: var(--pic) center / cover; filter: blur(28px) saturate(1.2); }
+/* The picture whole, in a box its shape (most are 831 × 610), a little zoomed to lose its white edge. */
+.kid-layer::after { inset: auto; aspect-ratio: 831 / 610; height: 100%; left: 50%; top: 0; transform: translateX(-50%);
+  background: var(--pic) center / 112% 112% no-repeat; }
+@media (max-aspect-ratio: 831/610) { .kid-layer::after { height: auto; width: 100%; left: 0; top: 42%; transform: translateY(-50%); } }
+.kid-layer.on { opacity: 1; }
+:root[data-kids] { --tint: rgb(255 255 255 / .5); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }

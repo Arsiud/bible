@@ -542,7 +542,7 @@ async function render({ restoreVerse = state.verse } = {}) {
       (state.translation === "ESV" ? `<p class="copyright">${ESV_COPYRIGHT}</p>` : "") +
       (state.translation === "GTB" ? `<p class="copyright">${GTB_NOTICE}</p>` : "") +
       (isApiTranslation(state.translation) ? copyrightNotice(API_TRANSLATIONS[state.translation]) : "") +
-      relatedSection(related?.[state.chapter], here);
+      relatedSection(related?.[state.chapter], here) + (display.mode === "kids" ? KIDS_CREDIT : "");
   } catch (error) {
     if (token !== renderToken) return;
     html = `<div class="empty"><h2>Not available</h2><p>${escapeHTML(error.message)}</p></div>`;
@@ -2429,7 +2429,7 @@ const refLabel = (r) => r.verse > 1 || r.verseEnd > r.verse || r.typedChapter &&
 
 /* ---------- Display mode ---------- */
 
-const DISPLAY_MODES = { device: "Match device", light: "Light", dark: "Dark", gray: "Gray", photo: "Photo background" };
+const DISPLAY_MODES = { device: "Match device", light: "Light", dark: "Dark", gray: "Gray", photo: "Photo background", kids: "Kids' Bible" };
 const display = {
   mode: store.get("display", "device"),
   photo: store.get("bgPhoto", null),      // { url (JPEG data URL), tone: "light" | "dark" }
@@ -2438,11 +2438,14 @@ const display = {
 function applyDisplay() {
   const root = document.documentElement;
   const photo = display.mode === "photo" && display.photo;
-  const theme = photo ? display.photo.tone : display.mode === "device" ? null : display.mode;
+  const kids = display.mode === "kids";   // bright pictures, so the light look
+  const theme = kids ? "light" : photo ? display.photo.tone : display.mode === "device" ? null : display.mode;
   if (theme) root.dataset.theme = theme; else delete root.dataset.theme;
-  if (photo) root.dataset.photo = ""; else delete root.dataset.photo;
-  $("backdrop").hidden = !photo;
+  if (photo || kids) root.dataset.photo = ""; else delete root.dataset.photo;
+  if (kids) root.dataset.kids = ""; else delete root.dataset.kids;
+  $("backdrop").hidden = !photo && !kids;
   $("backdrop").style.backgroundImage = photo ? `url("${display.photo.url}")` : "";
+  showKidsPicture();
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue("--bg").trim();
 }
 
@@ -2531,9 +2534,11 @@ $("displayMenu").addEventListener("click", (event) => {
   if (!choice) return;
   toggleDisplayMenu(false);
   if (choice === "change" || (choice === "photo" && !display.photo)) return $("photoInput").click();
+  const credit = choice === "kids" || display.mode === "kids";   // the pictures' credit under the chapter
   display.mode = choice;
   store.set("display", choice);
   applyDisplay();
+  if (credit) render();
 });
 $("photoInput").addEventListener("change", async () => {
   const file = $("photoInput").files[0];
@@ -2548,6 +2553,70 @@ $("photoInput").addEventListener("change", async () => {
     applyDisplay();
   } catch (error) { toast(error.message); }
 });
+
+/* ---------- Kids' Bible pictures ---------- */
+
+// Sweet Publishing's "Read'n Grow Picture Bible" (CC BY-SA 3.0), straight from Wikimedia Commons; sw.js keeps
+// the ones seen for offline. kids-pictures.json (tools/kids_pictures.py) lists each chapter's pictures in story
+// order, so the one behind the text follows how far into the chapter the reader is (or the audio has got).
+// Chapters without pictures of their own carry on the story's last one, or a stand-in that fits the book.
+const KIDS_CREDIT = `<p class="related-credit">Pictures: <a href="https://commons.wikimedia.org/wiki/Category:Bible_illustrations_by_Sweet_Media" ` +
+  `target="_blank" rel="noopener">Sweet Publishing</a>, Read'n Grow Picture Bible (CC BY-SA 3.0)</p>`;
+const kids = { list: null, shown: null, urls: new Map() };
+
+function kidsList() {
+  kids.list ??= fetch("kids-pictures.json").then((r) => r.json()).catch(() => { kids.list = null; return null; });
+  return kids.list;
+}
+// The picture for a verse: a chapter's pictures share its verses out evenly, in order.
+function kidsPicture(data, book, chapter, verse) {
+  const pictures = data.books[book]?.[chapter] ?? [];
+  if (!pictures.length) return null;
+  const i = Math.min(pictures.length - 1, Math.floor((verse - 1) * pictures.length / chapterEnd(book, chapter)));
+  return data.base + data.pictures[pictures[Math.max(0, i)]];
+}
+// Fetched (not just shown by CSS) so the service worker gets a readable copy to keep for offline.
+function pictureBlob(url) {
+  if (!kids.urls.has(url)) {
+    if (kids.urls.size > 40) {   // let go of the oldest ones
+      const [old, src] = kids.urls.entries().next().value;
+      if (old !== kids.shown) { kids.urls.delete(old); src.then((s) => s && URL.revokeObjectURL(s)); }
+    }
+    kids.urls.set(url, fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then((blob) => URL.createObjectURL(blob)).catch(() => { kids.urls.delete(url); return null; }));
+  }
+  return kids.urls.get(url);
+}
+
+async function showKidsPicture() {
+  const layers = $("backdrop").querySelectorAll(".kid-layer");
+  if (display.mode !== "kids") {
+    layers.forEach((layer) => layer.classList.remove("on"));
+    kids.shown = null;
+    return;
+  }
+  const data = await kidsList();
+  if (!data || display.mode !== "kids" || !state.books.length) return;
+  const { book, chapter, verse } = state;
+  const url = kidsPicture(data, book, chapter, verse);
+  if (!url || url === kids.shown) return;
+  kids.shown = url;
+  const src = await pictureBlob(url);
+  if (kids.shown !== url) return;   // the reader moved on meanwhile
+  if (!src) { kids.shown = null; return; }   // offline and never seen: keep the last picture
+  const [front, back] = layers[0].classList.contains("on") ? [layers[1], layers[0]] : [layers[0], layers[1]];
+  front.style.setProperty("--pic", `url("${src}")`);
+  front.classList.add("on");
+  back.classList.remove("on");
+  // Get the next picture ready: further on in this chapter, or the next chapter's first.
+  const ahead = [kidsPicture(data, book, chapter, Math.min(verse + 8, chapterEnd(book, chapter)))];
+  const next = chapter + 1 < (state.books[book]?.chapters.length ?? 0) ? [book, chapter + 1] : book < 65 ? [book + 1, 0] : null;
+  if (next) ahead.push(kidsPicture(data, next[0], next[1], 1));
+  ahead.filter((a) => a && a !== url).forEach(pictureBlob);
+}
+window.addEventListener("bible:rendered", showKidsPicture);
+window.addEventListener("bible:position", showKidsPicture);
+
 applyDisplay();
 applyText();
 
