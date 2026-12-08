@@ -50,7 +50,8 @@ let user = null;          // Firebase Auth user
 let profile = null;       // users/{uid} document, kept live
 let needsNickname = false;
 let signInMode = "signin";
-let addingPassword = false;   // the "Add a password" form is open
+let addingPassword = false;
+let profileUnreachable = false;   // signed in, but the profile couldn't be read yet (offline)   // the "Add a password" form is open
 // Inside the Android app (Capacitor) Google blocks its sign-in page, so only email + password is offered there.
 const IN_APP = !!window.Capacitor?.isNativePlatform?.();
 const providers = () => new Set(user?.providerData.map((p) => p.providerId) ?? []);
@@ -130,8 +131,9 @@ if (auth) onAuthStateChanged(auth, async (signedIn) => {
 // otherwise nothing would sync until the app was closed and opened again.
 async function readProfile(signedIn) {
   for (let delay = 2000; user === signedIn; delay = Math.min(delay * 2, 30000)) {
-    try { return await getDoc(userRef()); } catch (error) {
+    try { const snap = await getDoc(userRef()); profileUnreachable = false; return snap; } catch (error) {
       if (error.code === "permission-denied") { console.error(error); return null; }
+      if (!profileUnreachable && user === signedIn) { profileUnreachable = true; renderView(); }
     }
     await new Promise((r) => setTimeout(r, delay));
   }
@@ -643,7 +645,10 @@ function renderView() {
   if (!authKnown) { view.innerHTML = `<p class="list-empty">Loading…</p>`; return; }
   if (!user) return renderSignIn();
   if (needsNickname) return renderNickname();
-  if (!profile) { view.innerHTML = `<p class="list-empty">Loading…</p>`; return; }
+  if (!profile) {
+    view.innerHTML = `<p class="list-empty">${profileUnreachable ? "You're signed in. Your groups will show once you're back online." : "Loading…"}</p>`;
+    return;
+  }
 
   const header =
     `<div class="me"><span>Signed in as <b>${escapeHTML(profile.nickname)}</b></span>` +
