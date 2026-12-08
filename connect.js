@@ -54,6 +54,11 @@ let addingPassword = false;
 let profileUnreachable = false;   // signed in, but the profile couldn't be read yet (offline)   // the "Add a password" form is open
 // Inside the Android app (Capacitor) Google blocks its sign-in page, so only email + password is offered there.
 const IN_APP = !!window.Capacitor?.isNativePlatform?.();
+// Android phones using the website are offered the app (it keeps them signed in); not shown inside the app.
+const APK_URL = "https://github.com/Arsiud/bible/releases/latest/download/Bible.apk";
+const androidOffer = () => !IN_APP && /Android/i.test(navigator.userAgent)
+  ? `<p class="app-offer">On Android? <a href="${APK_URL}">Get the Android app</a>. It keeps you signed in and works offline. ` +
+    `It signs in with email and password, so if you use Google, tap Add a password first.</p>` : "";
 const providers = () => new Set(user?.providerData.map((p) => p.providerId) ?? []);
 const groups = new Map(); // code -> { name, members: [], notes: [], replies: [], unsubs: [] }
 let privateNotes = [];    // your "Just me" notes
@@ -701,7 +706,7 @@ function renderView() {
   const nasbNote = !isOwner() && hasNasbGrant(profile)
     ? `<p class="list-empty">${bible.offline.copied("NASB") ? "The NASB 2020 is saved on this device for offline reading."
       : nasbSyncing ? "Downloading the NASB 2020 for offline reading…" : "The NASB 2020 will download for offline reading once the owner has copied it."}</p>` : "";
-  view.innerHTML = header + banner + nasbNote +
+  view.innerHTML = header + banner + nasbNote + androidOffer() +
     `<div class="row-actions"><button class="secondary-btn" data-create>Create group</button>` +
     `<button class="secondary-btn" data-join>Join group</button></div>` +
     `<div class="section-label">Your groups</div>` +
@@ -763,7 +768,7 @@ function renderSignIn() {
     `<button class="primary-btn">${creating ? "Create account" : "Sign in"}</button></form>` +
     `<p class="error" id="signInError"></p>` +
     `<div class="form-links"><button class="link-btn" data-mode>${creating ? "I already have an account" : "New here? Create an account"}</button>` +
-    (creating ? "" : `<button class="link-btn" data-reset>Forgot password?</button>`) + `</div></div>`;
+    (creating ? "" : `<button class="link-btn" data-reset>Forgot password?</button>`) + `</div></div>` + androidOffer();
 }
 
 function renderNickname() {
