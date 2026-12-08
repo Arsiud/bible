@@ -23,6 +23,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebas
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   signInWithPopup, GoogleAuthProvider, sendPasswordResetEmail, signOut as authSignOut,
+  EmailAuthProvider, linkWithCredential, linkWithPopup, reauthenticateWithPopup,
 } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, collection, addDoc, onSnapshot,
@@ -49,6 +50,10 @@ let user = null;          // Firebase Auth user
 let profile = null;       // users/{uid} document, kept live
 let needsNickname = false;
 let signInMode = "signin";
+let addingPassword = false;   // the "Add a password" form is open
+// Inside the Android app (Capacitor) Google blocks its sign-in page, so only email + password is offered there.
+const IN_APP = !!window.Capacitor?.isNativePlatform?.();
+const providers = () => new Set(user?.providerData.map((p) => p.providerId) ?? []);
 const groups = new Map(); // code -> { name, members: [], notes: [], replies: [], unsubs: [] }
 let privateNotes = [];    // your "Just me" notes
 let people = [];          // owner only: everyone's profile
@@ -94,6 +99,9 @@ const AUTH_ERRORS = {
   "auth/too-many-requests": "Too many tries. Wait a minute and try again.",
   "auth/network-request-failed": "Couldn't connect. Check your internet connection.",
   "auth/popup-blocked": "The Google window was blocked. Try again.",
+  "auth/credential-already-in-use": "That Google account already has its own account here, so it can't be linked.",
+  "auth/provider-already-linked": "That's already linked.",
+  "auth/requires-recent-login": "For safety, sign out, sign back in, and try again.",
 };
 
 if (auth) onAuthStateChanged(auth, async (signedIn) => {
@@ -639,7 +647,8 @@ function renderView() {
 
   const header =
     `<div class="me"><span>Signed in as <b>${escapeHTML(profile.nickname)}</b></span>` +
-    `<span><button class="link-btn" data-rename>Rename</button><button class="link-btn" data-signout>Sign out</button></span></div>`;
+    `<span><button class="link-btn" data-rename>Rename</button><button class="link-btn" data-signout>Sign out</button></span></div>` +
+    renderSignInMethods();
 
   let banner = "";
   if (!isOwner() && profile.blocked) {
@@ -697,16 +706,50 @@ function renderView() {
   Object.keys(SHARED_KEYS).forEach((name, i) => { if (drafts[i] && $(`shared-${name}`)) $(`shared-${name}`).value = drafts[i]; });
 }
 
+// One account can have both a password and Google, so a person can use either on any device.
+function renderSignInMethods() {
+  const has = providers();
+  const methods = [has.has("google.com") && "Google", has.has("password") && "email and password"].filter(Boolean);
+  const addPassword = !has.has("password") && user.email;
+  const addGoogle = !has.has("google.com") && !IN_APP;
+  let html = `<div class="sign-in-methods"><span>Signs in with ${methods.join(" or ") || "—"}</span><span>` +
+    (addPassword ? `<button class="link-btn" data-add-password>Add a password</button>` : "") +
+    (addGoogle ? `<button class="link-btn" data-link-google>Link Google</button>` : "") + `</span></div>`;
+  if (addPassword && addingPassword) {
+    html += `<form class="form-card" id="addPasswordForm">` +
+      `<p>Then you can also sign in with <b>${escapeHTML(user.email)}</b> and this password, for example in the Android app.</p>` +
+      `<input type="email" autocomplete="username" value="${escapeHTML(user.email)}" hidden>` +
+      `<label for="newPassword">New password</label>` +
+      `<input class="field" id="newPassword" type="password" autocomplete="new-password" required minlength="6">` +
+      `<button class="primary-btn">Add password</button><p class="error" id="signInError"></p></form>`;
+  }
+  return html;
+}
+
+async function addPassword(password) {
+  const credential = EmailAuthProvider.credential(user.email, password);
+  try { await linkWithCredential(user, credential); }
+  catch (error) {
+    // Firebase wants a fresh sign-in before adding a password; a Google account can do that in a popup.
+    if (error.code !== "auth/requires-recent-login" || !providers().has("google.com") || IN_APP) throw error;
+    await reauthenticateWithPopup(user, new GoogleAuthProvider());
+    await linkWithCredential(user, credential);
+  }
+  addingPassword = false;
+  toast("Password added. You can now sign in with your email too.");
+  renderView();
+}
+
 function renderSignIn() {
   const invited = store.get("pendingJoin", null);
   const creating = signInMode === "create";
   view.innerHTML = `<div class="form-card">` +
     `<p>${invited ? `You've been invited to group <b>${escapeHTML(invited)}</b>. ` : ""}` +
     `Sign in to read along with a group. Your place and bookmarks come with you on any device.</p>` +
-    `<button class="google-btn" data-google>` +
+    (IN_APP ? "" : `<button class="google-btn" data-google>` +
     `<svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9h-4v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.7V6.6h-4a12 12 0 0 0 0 10.8l4-3z"/><path fill="#EA4335" d="M12 4.8c1.7 0 3.3.6 4.5 1.8l3.4-3.4A12 12 0 0 0 1.4 6.6l4 3.1c.9-2.8 3.5-4.9 6.6-4.9z"/></svg>` +
     `Continue with Google</button>` +
-    `<div class="or">or</div>` +
+    `<div class="or">or</div>`) +
     `<form id="signInForm">` +
     `<label for="signInEmail">Email</label>` +
     `<input class="field" id="signInEmail" type="email" autocomplete="email" autocapitalize="off" required>` +
@@ -744,6 +787,8 @@ view.addEventListener("submit", async (event) => {
       const email = $("signInEmail").value.trim(), password = $("signInPassword").value;
       if (signInMode === "create") await createUserWithEmailAndPassword(auth, email, password);
       else await signInWithEmailAndPassword(auth, email, password);
+    } else if (form.id === "addPasswordForm") {
+      await addPassword($("newPassword").value);
     } else if (form.id === "nicknameForm") {
       await createProfile($("nickname").value.trim());
     } else if (form.dataset.keyForm) {
@@ -771,6 +816,16 @@ view.addEventListener("click", async (event) => {
 
   if (data.google !== undefined) {
     try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (error) { showError(error); }
+  } else if (data.addPassword !== undefined) {
+    addingPassword = !addingPassword;
+    renderView();
+    $("newPassword")?.focus();
+  } else if (data.linkGoogle !== undefined) {
+    try { await linkWithPopup(user, new GoogleAuthProvider()); toast("Google linked. You can now sign in with either."); renderView(); }
+    catch (error) {
+      if (error.code === "auth/popup-closed-by-user" || error.code === "auth/cancelled-popup-request") return;
+      console.error(error); toast(AUTH_ERRORS[error.code] ?? "Couldn't link Google. Try again.");
+    }
   } else if (data.mode !== undefined) {
     signInMode = signInMode === "create" ? "signin" : "create";
     renderSignIn();

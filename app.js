@@ -2888,5 +2888,6 @@ async function start() {
   emit("ready");
 }
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// The Android app already carries every file, so it needs no service worker.
+if ("serviceWorker" in navigator && !window.Capacitor?.isNativePlatform?.()) navigator.serviceWorker.register("sw.js").catch(() => {});
 start();

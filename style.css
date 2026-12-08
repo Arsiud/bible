@@ -291,6 +291,8 @@ dialog .spaced { margin-top: 14px; }
 .error { color: #c0392b; font-size: 14px; min-height: 1em; margin: 4px 0 0; }
 .me { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 4px 4px; color: var(--muted); font-size: 15px; }
 .me b { color: var(--text); }
+.sign-in-methods { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 0 4px 8px; color: var(--muted); font-size: 14px; }
+.sign-in-methods + .form-card { margin-bottom: 12px; }
 .row-actions { display: flex; gap: 10px; margin: 6px 0 4px; }
 .row-actions button { flex: 1; }
 .group { margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
